@@ -59,6 +59,7 @@ using llvm::PointerType;
 using llvm::FunctionType;
 using llvm::GlobalVariable;
 using llvm::ConstantAggregateZero;
+using llvm::ConstantDataArray;
 
 extern int formalnum;                         /* number of formal arguments */
 extern struct id_entry* formalvars[MAXLOCS];  /* entries for parameters */
@@ -135,6 +136,17 @@ Type *get_llvm_type(int type){
   }
 }
 
+Value*
+cast_Rval (struct sem_rec *left, struct sem_rec *right)
+{
+  Value *R; // = (Value*) right->s_value;
+  if ((left->s_type & T_DOUBLE))
+      R = Builder.CreateSIToFP((Value*)right->s_value, Type::getDoubleTy(TheContext), "cast1");
+  else if ((left->s_type & T_INT))
+      R = Builder.CreateFPToSI((Value*)right->s_value, Type::getInt32Ty(TheContext), "cast2");
+  return R;
+}
+
 /*
  * startloopscope - start the scope for a loop
  */
@@ -203,20 +215,22 @@ void backpatch(struct sem_rec *rec, void *bb)
   unsigned i;
   BranchInst *br_inst;
 
-  if ( (br_inst = llvm::dyn_cast<BranchInst>((Value*) rec->s_value)) ) {
-    for ( i = 0 ; i < br_inst->getNumSuccessors() ; i++ ) {
-      if (br_inst->getSuccessor(i) == ((BasicBlock*) rec->s_bb) ) {
-        br_inst->setSuccessor(i, (BasicBlock *)bb);
+  while (rec != NULL) {
+    if ( (br_inst = llvm::dyn_cast<BranchInst>((Value*) rec->s_value)) ) {
+      for ( i = 0 ; i < br_inst->getNumSuccessors() ; i++ ) {
+        if (br_inst->getSuccessor(i) == ((BasicBlock*) rec->s_bb) ) {
+          br_inst->setSuccessor(i, (BasicBlock *)bb);
+        }
       }
+    } else {
+      fprintf(stderr, "error: backpatch with non-branch instruction\n");
+      exit(1);
     }
-  } else {
-    fprintf(stderr, "error: backpatch with non-branch instruction\n");
-    exit(1);
+    rec = rec->s_link;
   }
   //fprintf(stderr, "sem: backpatch not implemented\n");
   //return;
 }
-
 
 /*
  * call - procedure invocation
@@ -230,10 +244,37 @@ void backpatch(struct sem_rec *rec, void *bb)
  * IRBuilder::CreateCall(Function *, ArrayRef<Value*>)
  */
 struct sem_rec*
-call(char *f, struct sem_rec *args)
+call(char *f, struct sem_rec *argsR)
 {
-  fprintf(stderr, "sem: call not implemented\n");
-  return ((struct sem_rec*) NULL);
+  std::vector<Value*> args;
+  struct sem_rec *R;
+  struct id_entry *E;
+  Type *rettype;
+  Value *callInst;
+  Function *F;
+
+  /* have a reference to the first record */
+  R = argsR;
+
+  E = lookup(f, 0);
+
+  /* get the necessary values for the CreateCall function */
+  F = (Function*) E->i_value;
+  if (argsR != NULL) {
+    while (argsR != NULL) {
+      Value* value = static_cast<Value*>(argsR->s_value);
+      args.push_back(value);
+      argsR = argsR->s_link;
+    }
+    callInst = Builder.CreateCall(F, makeArrayRef(args), "callret");
+  } else {
+    callInst = Builder.CreateCall(F, {}, "callret");
+  }
+
+  R->s_type = E->i_type; // not sure about this one
+  R->s_value = (void*) callInst;
+  
+  return R;
 }
 
 
@@ -518,8 +559,11 @@ dowhile(void *m1, struct sem_rec *cond, void *m2,
 struct sem_rec*
 exprs(struct sem_rec *l, struct sem_rec *e)
 {
-  fprintf(stderr, "sem: exprs not implemented\n");
-  return ((struct sem_rec *) NULL);
+  struct sem_rec *rec = node ( (void *) NULL, (void *) NULL, 0, e, (struct sem_rec *) NULL, (struct sem_rec *) NULL);
+  if (l) {
+    rec->s_link = l;
+  }
+  return rec;
 }
 
 /*
@@ -785,6 +829,62 @@ op1(const char *op, struct sem_rec *y)
   //return ((struct sem_rec *) NULL);
 }
 
+Value*
+llvm_op2 (const char *op, int type, Value *L, Value *R)
+{
+    switch (*op) {
+        case '+':
+            if (type == T_INT)
+                return Builder.CreateAdd(L, R, "addtmp");
+            else
+                return Builder.CreateFAdd(L, R, "addtmp");
+            break;
+        case '-':
+            if (type == T_INT)
+                return Builder.CreateSub(L, R, "subtmp");
+            else
+                return Builder.CreateFSub(L, R, "subtmp");
+            break;
+        case '*':
+            if (type == T_INT)
+                return Builder.CreateMul(L, R, "multmp");
+            else
+                return Builder.CreateFMul(L, R, "multmp");
+            break;
+        case '/':
+            if (type == T_INT)
+                return Builder.CreateSDiv(L, R, "divtmp");
+            else
+                return Builder.CreateFDiv(L, R, "divtmp");
+            break;
+        case '%':
+            if (type == T_INT)
+                return Builder.CreateSRem(L, R, "remtmp");
+            else
+                return Builder.CreateFRem(L, R, "remtmp");
+            break;
+        case '&&':
+              return Builder.CreateAnd(L, R, "andtmp");
+            break;
+        case '||':
+            return Builder.CreateOr(L, R, "ortmp");
+            break;
+        case '^':
+            return Builder.CreateXor(L, R, "xortmp");
+            break;
+        case '<<':
+            return Builder.CreateShl(L, R, "shltmp");
+            break;
+        case '>>':
+            return Builder.CreateAShr(L, R, "shrtmp");
+            break;
+
+        default:
+           fprintf(stderr, "sem: op2 %s not implemented\n", op);
+           return NULL;
+    }
+}
+
 /*
  * op2 - arithmetic operators
  *
@@ -912,8 +1012,34 @@ cast (struct sem_rec *y, int t)
 struct sem_rec*
 set(const char *op, struct sem_rec *x, struct sem_rec *y)
 {
-  fprintf(stderr, "sem: set not implemented\n");
-  return ((struct sem_rec *) NULL);
+  Value *storage, *tmp, *value;
+  Type *ty;
+  struct sem_rec* cast_ret = nullptr;
+
+  storage = (Value*) x->s_value;
+  //cast_ret = cast(x, y->s_type);
+  //value = (Value*)cast_ret->s_value;
+  value = cast_Rval(x,y);
+
+/*
+  ty = llvm::dyn_cast<PointerType>(((Value*)storage)->getType()
+                                  ->getScalarType())->getElementType();
+*/
+
+  ty = (x->s_type == T_DOUBLE)       ?
+              Type::getDoubleTy(TheContext) :
+              Type::getInt32Ty(TheContext)  ;
+
+    if (*op != '\0') {
+        tmp = Builder.CreateLoad(ty, storage, x->s_type);
+        value = llvm_op2(op, x->s_type, tmp, value);
+    }
+
+    Builder.CreateStore(value, storage);
+    x->s_value = (Value*) value;
+    return x;
+  //fprintf(stderr, "sem: set not implemented\n");
+  //return ((struct sem_rec *) NULL);
 }
 
 /*
@@ -930,8 +1056,10 @@ set(const char *op, struct sem_rec *x, struct sem_rec *y)
 struct sem_rec*
 genstring(char *s)
 {
-  fprintf(stderr, "sem: genstring not implemented\n");
-  return (struct sem_rec *) NULL;
+  struct sem_rec *rec;
+  rec = s_node(parse_escape_chars(s), T_STR);
+  rec->s_value = (void*) Builder.CreateGlobalStringPtr(parse_escape_chars(s));
+  return rec;
 }
 
 void
