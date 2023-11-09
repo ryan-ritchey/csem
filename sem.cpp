@@ -260,18 +260,14 @@ call(char *f, struct sem_rec *argsR)
 
   /* get the necessary values for the CreateCall function */
   F = (Function*) E->i_value;
-  if (argsR != NULL) {
-    while (argsR != NULL) {
-      Value* value = static_cast<Value*>(argsR->s_value);
-      args.push_back(value);
+  while (argsR != NULL) {
+      args.push_back((Value*) argsR->s_value);
       argsR = argsR->s_link;
-    }
-    callInst = Builder.CreateCall(F, makeArrayRef(args), "callret");
-  } else {
-    callInst = Builder.CreateCall(F, {}, "callret");
   }
 
-  R->s_type = E->i_type; // not sure about this one
+  callInst = Builder.CreateCall(F, makeArrayRef(args));
+
+  R->s_type = E->i_type;
   R->s_value = (void*) callInst;
   
   return R;
@@ -559,11 +555,7 @@ dowhile(void *m1, struct sem_rec *cond, void *m2,
 struct sem_rec*
 exprs(struct sem_rec *l, struct sem_rec *e)
 {
-  struct sem_rec *rec = node ( (void *) NULL, (void *) NULL, 0, e, (struct sem_rec *) NULL, (struct sem_rec *) NULL);
-  if (l) {
-    rec->s_link = l;
-  }
-  return rec;
+  return merge(l,e);
 }
 
 /*
