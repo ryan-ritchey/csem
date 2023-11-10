@@ -286,8 +286,12 @@ call(char *f, struct sem_rec *argsR)
 struct sem_rec*
 ccand(struct sem_rec *e1, void *m, struct sem_rec *e2)
 {
-  fprintf(stderr, "sem: ccand not implemented\n");
-  return ((struct sem_rec*) NULL);
+  backpatch(e1->s_true, m);
+
+  return node((void *) NULL,(void *) NULL, 0,(struct sem_rec*) NULL,e2->s_true, merge(e1->s_false, e2->s_false));
+
+  //fprintf(stderr, "sem: ccand not implemented\n" );
+  //return ((struct sem_rec*) NULL);
 }
 
 /*
@@ -349,8 +353,14 @@ ccnot(struct sem_rec *e)
 struct sem_rec*
 ccor(struct sem_rec *e1, void *m, struct sem_rec *e2)
 {
-  fprintf(stderr, "sem: ccor not implemented\n");
-  return NULL;
+
+  backpatch(e1->s_false, m);
+
+  return node((void *) NULL,(void *) NULL, 0,(struct sem_rec*) NULL, merge(e1->s_true, e2->s_true), e2->s_false); 
+
+
+  //fprintf(stderr, "sem: ccor not implemented\n");
+  //return NULL;
 }
 
 /*
@@ -497,8 +507,20 @@ void
 doifelse(struct sem_rec *cond, void *m1, struct sem_rec *n,
   void *m2, void *m3)
 {
-  fprintf(stderr, "sem: doifelse not implemented\n");
-  return;
+  if(lscopes[looplevel].breaks){
+    n = merge(n,lscopes[looplevel].breaks);
+  }
+  if(lscopes[looplevel].conts){
+    cond->s_true = merge(cond->s_true, lscopes[looplevel].conts);    
+  }
+
+  backpatch(cond->s_true, m1);
+  backpatch(cond->s_false, m2);
+  backpatch(n, m3);
+
+  endloopscope();
+  //fprintf(stderr, "sem: doifelse not implemented\n");
+  //return;
 }
 
 /*
@@ -791,8 +813,24 @@ m ()
  */
 struct sem_rec *n()
 {
-  fprintf(stderr, "sem: n not implemented\n");
-  return NULL;
+
+  Value *val;
+  BasicBlock *bb;
+
+  bb = create_tmp_label();
+  struct sem_rec* node_ret = nullptr;
+
+
+  fprintf(stderr, "n() is called ");
+
+  val = Builder.CreateBr(bb); // insert branch
+  
+  node_ret = node(val,bb, 0,(struct sem_rec*) NULL, (struct sem_rec*) NULL,(struct sem_rec*) NULL); 
+
+  return node_ret;
+  
+  //fprintf(stderr, "sem: n not implemented\n");
+  //return NULL;
 }
 
 /*
@@ -948,16 +986,69 @@ opb(const char *op, struct sem_rec *x, struct sem_rec *y)
 struct sem_rec*
 rel(const char *op, struct sem_rec *x, struct sem_rec *y)
 {
-  Value *val;
 
-  if (*op == '<') {
-    if (x->s_type == T_INT && y->s_type == T_INT) {
-      val = Builder.CreateICmpSLT( (Value *)x->s_value, (Value*)y->s_value);
-    }
+  Value *L, *R, *val;
+
+  L = (Value*) x->s_value;
+  R = cast_Rval(x, y);
+
+  switch (*op) {
+    case '=':
+        
+      if ((x->s_type & T_INT))
+          val = Builder.CreateICmpEQ(L, R);
+      else
+          val = Builder.CreateFCmpOEQ(L, R);
+      break;
+        
+    case '!':
+  
+      if ((x->s_type & T_INT)){
+          Value *zero = ConstantInt::get(Type::getInt32Ty(TheContext), 0);
+          val = Builder.CreateICmpNE(L, zero);
+      }else if (x->s_type & T_DOUBLE){
+          Value *zero = llvm::ConstantInt::get(Type::getDoubleTy(TheContext), 0);
+          val = Builder.CreateFCmpONE(L, zero);
+      }
+      break;
+    
+    case '>':
+      if (op[1] == '\0') {
+          if ((x->s_type & T_INT))
+              val = Builder.CreateICmpSGT(L, R);
+          else
+              val = Builder.CreateFCmpOGT(L, R);
+      }
+      else {
+          if ((x->s_type & T_INT))
+              val = Builder.CreateICmpSGE(L, R);
+          else
+              val = Builder.CreateFCmpOGE(L, R);
+      }
+      break;
+    case '<':
+
+      if (op[1] == '\0') {
+          if (x->s_type & T_INT)
+              val = Builder.CreateICmpSLT(L, R);
+          else
+              val = Builder.CreateFCmpOLT(L, R);
+      }
+      else {
+          if (x->s_type & T_INT)
+              val = Builder.CreateICmpSLE(L, R);
+          else
+              val = Builder.CreateFCmpOLE(L, R);
+      }
+      break;
+    default:
+        fprintf(stderr, "sem: rel %s not implemented\n", op);
+        return NULL;
   }
 
-  return (ccexpr ( s_node ( (void*) val, T_INT )));
-  //fprintf(stderr, "sem: rel not implemented\n");
+  return (ccexpr ( s_node ((void*) val, x->s_type)));
+
+  //fprintf(stderr, "sem: rel not implemented\n op[1] = %s", op[1]);
   //return ((struct sem_rec *) NULL);
 }
 
