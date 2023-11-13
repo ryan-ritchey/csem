@@ -9,6 +9,7 @@ extern "C" {
 }
 
 #include "llvm/ExecutionEngine/ExecutionEngine.h"
+
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -457,8 +458,23 @@ void
 dofor(void *m1, struct sem_rec *cond, void *m2, struct sem_rec *n1, void *m3,
   struct sem_rec *n2, void *m4)
 {
-  fprintf(stderr, "sem: dofor not implemented\n");
-  return;
+
+  if(lscopes[looplevel].breaks){
+    cond->s_false = merge(lscopes[looplevel].breaks, cond->s_false);    
+  }
+  if(lscopes[looplevel].conts){
+    n1 = merge(lscopes[looplevel].conts, n1);    
+  }
+
+  backpatch(cond->s_true, m3);
+  backpatch(cond->s_false, m4);
+  backpatch(n1, m1);
+  backpatch(n2, m2);
+
+  endloopscope();
+
+  //fprintf(stderr, "sem: dofor not implemented\n");
+  //return;
 }
 
 /*
@@ -564,8 +580,23 @@ void
 dowhile(void *m1, struct sem_rec *cond, void *m2,
   struct sem_rec *n, void *m3)
 {
-  fprintf(stderr, "sem: dowhile not implemented\n");
-  return;
+
+  if(lscopes[looplevel].breaks){
+    cond->s_false = merge(lscopes[looplevel].breaks, cond->s_false);    
+  }
+  if(lscopes[looplevel].conts){
+    n = merge(n,lscopes[looplevel].conts);
+  }
+
+
+  backpatch(cond->s_true, m2);
+  backpatch(cond->s_false, m3);
+  backpatch(n, m1);  
+
+  endloopscope();
+
+  //fprintf(stderr, "sem: dowhile not implemented\n");
+  //return;
 }
 
 /*
@@ -748,8 +779,20 @@ id(char *x)
 struct sem_rec*
 indx(struct sem_rec *x, struct sem_rec *i)
 {
-  fprintf(stderr, "sem: indx not implemented\n");
-  return ((struct sem_rec *) NULL);
+  std::vector<Value *> args;
+
+  Value *arr = (Value*) x->s_value;
+  Type *ty = get_llvm_type(x->s_type);
+
+  args.push_back((Value*) i->s_value);
+
+  struct sem_rec *return_node = node((Value*) NULL, (void*) NULL, 0,(struct sem_rec*) NULL, (struct sem_rec*) NULL,(struct sem_rec*) NULL); 
+
+  return_node->s_value = (void*) Builder.CreateGEP(ty, arr, makeArrayRef(args));
+  return_node->s_type = x->s_type;
+
+  return return_node;
+
 }
 
 /*
@@ -848,18 +891,44 @@ struct sem_rec *n()
 struct sem_rec*
 op1(const char *op, struct sem_rec *y)
 {
-  struct sem_rec *rec;
-  if (*op == '@') {
-    if (!(y->s_type & T_ARRAY)) {
-      y->s_type &= ~T_ADDR;
-      rec = s_node ( Builder.CreateLoad ( get_llvm_type(y->s_type),
-                                          ((Value*)y->s_value) ),
-                     y->s_type);
-    }
+  Type *ty;
+  
+  
+  fprintf(stderr, "op1: is called\n");
+
+  struct sem_rec *rec = nullptr;
+  switch(*op){
+    case '@':
+      if (!(y->s_type & T_ARRAY)){
+        fprintf(stderr, "op1: @ is called\n");
+          ty = get_llvm_type(y->s_type);
+        y->s_type &= ~T_ADDR;
+        fprintf(stderr, "op1: create load is going to be called\n");
+        rec = s_node ( Builder.CreateLoad ( ty, ((Value*)y->s_value) ), y->s_type);
+        fprintf(stderr, "op1: create load is called\n");
+      }
+      else{
+      fprintf(stderr, "op1: @ is called for array\n");
+       rec = y;
+      }
+      break;
+    case '~':
+      rec = s_node ( Builder.CreateNot ( ((Value*)y->s_value) ), y->s_type);
+      break;
+    case '-':
+      if(y->s_type & T_INT){
+        rec = s_node ( Builder.CreateNeg ( ((Value*)y->s_value) ), y->s_type);
+      }else{
+        rec = s_node ( Builder.CreateFNeg ( ((Value*)y->s_value) ), y->s_type);
+      }
+      break;
+    default:
+      fprintf(stderr, "sem: op1 %s not implemented\n", op);
+      rec = ((struct sem_rec *) NULL);
+      break;
   }
+  fprintf(stderr, "op1: says bye bye\n");
   return rec;
-  //fprintf(stderr, "sem: op1 not implemented\n");
-  //return ((struct sem_rec *) NULL);
 }
 
 Value*
@@ -943,8 +1012,18 @@ llvm_op2 (const char *op, int type, Value *L, Value *R)
 struct sem_rec*
 op2(const char *op, struct sem_rec *x, struct sem_rec *y)
 {
-  fprintf(stderr, "sem: op2 not implemented\n");
-  return NULL;
+  Value *L, *R;
+
+  L = (Value*) x->s_value;
+  R = cast_Rval(x, y);
+
+  x->s_value = (void*) llvm_op2(op, y->s_type, L, R);
+  
+  return x;
+
+
+  //fprintf(stderr, "sem: op2 not implemented\n");
+  //return NULL;
 }
 
 /*
