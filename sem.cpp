@@ -337,8 +337,11 @@ ccexpr(struct sem_rec *e)
 struct sem_rec*
 ccnot(struct sem_rec *e)
 {
-  fprintf(stderr, "sem: ccnot not implemented\n");
-  return ((struct sem_rec *) NULL);
+  
+  return node((void *) NULL,(void *) NULL, 0,(struct sem_rec*) NULL,e->s_false, e->s_true);
+
+  //fprintf(stderr, "sem: ccnot not implemented\n");
+  //return ((struct sem_rec *) NULL);
 }
 
 /*
