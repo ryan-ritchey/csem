@@ -142,9 +142,9 @@ cast_Rval (struct sem_rec *left, struct sem_rec *right)
 {
   Value *R; // = (Value*) right->s_value;
   if ((left->s_type & T_DOUBLE))
-      R = Builder.CreateSIToFP((Value*)right->s_value, Type::getDoubleTy(TheContext), "cast1");
+      R = Builder.CreateSIToFP((Value*)right->s_value, Type::getDoubleTy(TheContext));
   else if ((left->s_type & T_INT))
-      R = Builder.CreateFPToSI((Value*)right->s_value, Type::getInt32Ty(TheContext), "cast2");
+      R = Builder.CreateFPToSI((Value*)right->s_value, Type::getInt32Ty(TheContext));
   return R;
 }
 
@@ -407,10 +407,12 @@ con(const char *x)
 void
 dobreak()
 {
-  fprintf(stderr, "sem: dobreak not implemented\n");
-  return;
-}
+  fprintf(stderr, "dobreak: entered\n");
 
+  lscopes[looplevel++].breaks = n();
+  //fprintf(stderr, "sem: dobreak not implemented\n");
+  //return;
+}
 /*
  * docontinue - continue statement
  *
@@ -423,8 +425,13 @@ dobreak()
 void
 docontinue()
 {
-  fprintf(stderr, "sem: docontinue not implemented\n");
-  return;
+  fprintf(stderr, "docontinue: entered\n");
+
+  lscopes[looplevel++].conts = n();
+
+  //n();
+  //fprintf(stderr, "sem: docontinue not implemented\n");
+  //return;
 }
 
 /*
@@ -440,9 +447,22 @@ docontinue()
 void
 dodo(void *m1, void *m2, struct sem_rec *cond, void *m3)
 {
-  fprintf(stderr, "sem: dodo not implemented\n");
-  return;
+  startloopscope();
+
+  backpatch(cond->s_true, m1);
+  backpatch(cond->s_false, m2);
+
+  looptop = &lscopes[looplevel];
+  backpatch(looptop->conts, m1);
+  backpatch(looptop->breaks, m3);
+  
+  endloopscope();
+
+
+  //fprintf(stderr, "sem: dodo not implemented\n");
+  //return;
 }
+
 
 /*
  * dofor - for statement
@@ -489,7 +509,16 @@ dofor(void *m1, struct sem_rec *cond, void *m2, struct sem_rec *n1, void *m3,
 void
 dogoto(char *id)
 {
-  fprintf(stderr, "sem: dogoto not implemented\n");
+  fprintf(stderr, "dogoto - entered\n");
+
+  std::string _label = ((string)id);
+
+  BasicBlock *B = create_named_label(_label);
+
+  Builder.CreateBr(B);
+
+  fprintf(stderr, "dogoto - all good\n");
+  //fprintf(stderr, "sem: dogoto not implemented\n");
   return;
 }
 
@@ -816,8 +845,25 @@ indx(struct sem_rec *x, struct sem_rec *i)
 void
 labeldcl(const char *id)
 {
-  fprintf(stderr, "sem: labeldcl not implemented\n");
+
+fprintf(stderr, "labeldcl - entered label=%s \n",id); 
+  BasicBlock *bb;
+  Value *val;
+
+  std::string _label = ("userlbl_" + (string)id);
+
+  bb = create_named_label(_label);
+  val = Builder.CreateBr(bb); // insert branch
+  Builder.SetInsertPoint(bb);
+  struct sem_rec* n_node = s_node((Value*)bb, T_LBL);
+  for(int i=0;i<label_index; i++){
+    if(id == labels[i].id){
+      struct sem_rec* l_node =s_node((Value*)labels[i].bb, T_LBL);
+      backpatch(l_node, bb);
+    }
+  }
   return;
+
 }
 
 /*
@@ -937,48 +983,48 @@ llvm_op2 (const char *op, int type, Value *L, Value *R)
     switch (*op) {
         case '+':
             if (type == T_INT)
-                return Builder.CreateAdd(L, R, "addtmp");
+                return Builder.CreateAdd(L, R);
             else
-                return Builder.CreateFAdd(L, R, "addtmp");
+                return Builder.CreateFAdd(L, R);
             break;
         case '-':
             if (type == T_INT)
-                return Builder.CreateSub(L, R, "subtmp");
+                return Builder.CreateSub(L, R);
             else
-                return Builder.CreateFSub(L, R, "subtmp");
+                return Builder.CreateFSub(L, R);
             break;
         case '*':
             if (type == T_INT)
-                return Builder.CreateMul(L, R, "multmp");
+                return Builder.CreateMul(L, R);
             else
-                return Builder.CreateFMul(L, R, "multmp");
+                return Builder.CreateFMul(L, R);
             break;
         case '/':
             if (type == T_INT)
-                return Builder.CreateSDiv(L, R, "divtmp");
+                return Builder.CreateSDiv(L, R);
             else
-                return Builder.CreateFDiv(L, R, "divtmp");
+                return Builder.CreateFDiv(L, R);
             break;
         case '%':
             if (type == T_INT)
-                return Builder.CreateSRem(L, R, "remtmp");
+                return Builder.CreateSRem(L, R);
             else
-                return Builder.CreateFRem(L, R, "remtmp");
+                return Builder.CreateFRem(L, R);
             break;
         case '&&':
-              return Builder.CreateAnd(L, R, "andtmp");
+              return Builder.CreateAnd(L, R);
             break;
         case '||':
-            return Builder.CreateOr(L, R, "ortmp");
+            return Builder.CreateOr(L, R);
             break;
         case '^':
-            return Builder.CreateXor(L, R, "xortmp");
+            return Builder.CreateXor(L, R);
             break;
         case '<<':
-            return Builder.CreateShl(L, R, "shltmp");
+            return Builder.CreateShl(L, R);
             break;
         case '>>':
-            return Builder.CreateAShr(L, R, "shrtmp");
+            return Builder.CreateAShr(L, R);
             break;
 
         default:
@@ -1036,8 +1082,20 @@ op2(const char *op, struct sem_rec *x, struct sem_rec *y)
 struct sem_rec*
 opb(const char *op, struct sem_rec *x, struct sem_rec *y)
 {
-  fprintf(stderr, "sem: opb not implemented\n");
-  return ((struct sem_rec *) NULL);
+
+  Value *L, *R;
+
+  L = (Value*) x->s_value;
+  R = cast_Rval(x, y);
+
+  fprintf(stderr, "opb | doing something");
+
+  x->s_value = (void*) llvm_op2(op, x->s_type, L, R);
+
+  return x;
+
+  //fprintf(stderr, "sem: opb not implemented\n");
+  //return ((struct sem_rec *) NULL);
 }
 
 /*
@@ -1146,8 +1204,18 @@ rel(const char *op, struct sem_rec *x, struct sem_rec *y)
 struct sem_rec*
 cast (struct sem_rec *y, int t)
 {
-  fprintf(stderr, "sem: cast not implemented\n");
-  return ((struct sem_rec *) NULL);
+  Value *R = (Value*) y->s_value;
+  struct sem_rec *rec = nullptr;
+  if ((t & T_DOUBLE) && !(y->s_type & T_DOUBLE)){
+    rec =  s_node ( (void *)Builder.CreateSIToFP(R, Type::getDoubleTy(TheContext)), T_DOUBLE);
+  } else if ((t & T_INT) && !(y->s_type & T_INT)){
+    rec =  s_node ( (void *)Builder.CreateFPToSI(R, Type::getInt32Ty(TheContext)), T_INT);
+  }
+
+  return rec;
+
+  //fprintf(stderr, "sem: cast not implemented\n");
+  //return ((struct sem_rec *) NULL);
 }
 
 /*
